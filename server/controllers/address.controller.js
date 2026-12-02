@@ -1,10 +1,32 @@
 import AddressModel from "../models/address.model.js";
 import UserModel from "../models/user.model.js"; 
 
+const getCoordinates = (latitude,longitude)=>{
+    const hasLatitude = latitude !== undefined && latitude !== ""
+    const hasLongitude = longitude !== undefined && longitude !== ""
+    if(hasLatitude !== hasLongitude){
+        throw new Error("Provide both latitude and longitude, or leave both blank")
+    }
+    if(!hasLatitude){
+        return { latitude : null, longitude : null }
+    }
+
+    const parsedLatitude = Number(latitude)
+    const parsedLongitude = Number(longitude)
+    if(!Number.isFinite(parsedLatitude) || parsedLatitude < -90 || parsedLatitude > 90
+        || !Number.isFinite(parsedLongitude) || parsedLongitude < -180 || parsedLongitude > 180){
+        throw new Error("Provide valid latitude and longitude coordinates")
+    }
+    return { latitude : parsedLatitude, longitude : parsedLongitude }
+}
+
 export const addAddressController = async(request,response)=>{
     try {
         const userId = request.userId // middleware
-        const { address_line , city, state, pincode, country,mobile } = request.body
+        const { address_line , city, state, pincode, country,mobile,latitude,longitude } = request.body
+        const coordinates = latitude === undefined && longitude === undefined
+            ? {}
+            : getCoordinates(latitude,longitude)
 
         const createAddress = new AddressModel({
             address_line,
@@ -13,6 +35,7 @@ export const addAddressController = async(request,response)=>{
             country,
             pincode,
             mobile,
+            ...coordinates,
             userId : userId 
         })
         const saveAddress = await createAddress.save()
@@ -31,7 +54,7 @@ export const addAddressController = async(request,response)=>{
         })
 
     } catch (error) {
-        return response.status(500).json({
+        return response.status(error.message?.startsWith("Provide ") ? 400 : 500).json({
             message : error.message || error,
             error : true,
             success : false
@@ -63,7 +86,10 @@ export const getAddressController = async(request,response)=>{
 export const updateAddressController = async(request,response)=>{
     try {
         const userId = request.userId // middleware auth 
-        const { _id, address_line,city,state,country,pincode, mobile } = request.body 
+        const { _id, address_line,city,state,country,pincode,mobile,latitude,longitude } = request.body 
+        const coordinates = latitude === undefined && longitude === undefined
+            ? {}
+            : getCoordinates(latitude,longitude)
 
         const updateAddress = await AddressModel.updateOne({ _id : _id, userId : userId },{
             address_line,
@@ -71,8 +97,17 @@ export const updateAddressController = async(request,response)=>{
             state,
             country,
             mobile,
-            pincode
+            pincode,
+            ...coordinates
         })
+
+        if(!updateAddress.matchedCount){
+            return response.status(404).json({
+                message : "Address not found",
+                error : true,
+                success : false
+            })
+        }
 
         return response.json({
             message : "Address Updated",
@@ -81,7 +116,7 @@ export const updateAddressController = async(request,response)=>{
             data : updateAddress
         })
     } catch (error) {
-        return response.status(500).json({
+        return response.status(error.message?.startsWith("Provide ") ? 400 : 500).json({
             message : error.message || error,
             error : true,
             success : false

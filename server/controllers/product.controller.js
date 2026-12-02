@@ -15,7 +15,7 @@ export const createProductController = async(request,response)=>{
             more_details,
         } = request.body 
 
-        if(!name || !image[0] || !category[0] || !subCategory[0] || !unit || !price || !description ){
+        if(!name || !image?.[0] || !category?.[0] || !subCategory?.[0] || !unit || !price || !description ){
             return response.status(400).json({
                 message : "Enter required fields",
                 error : true,
@@ -34,6 +34,7 @@ export const createProductController = async(request,response)=>{
             discount,
             description,
             more_details,
+            sellerId : request.userRole === "SELLER" ? request.userId : null
         })
         const saveProduct = await product.save()
 
@@ -86,6 +87,38 @@ export const getProductController = async(request,response)=>{
             totalCount : totalCount,
             totalNoPage : Math.ceil( totalCount / limit),
             data : data
+        })
+    } catch (error) {
+        return response.status(500).json({
+            message : error.message || error,
+            error : true,
+            success : false
+        })
+    }
+}
+
+export const getSellerProductsController = async(request,response)=>{
+    try {
+        const page = Math.max(1,Number(request.body.page) || 1)
+        const limit = Math.min(50,Math.max(1,Number(request.body.limit) || 12))
+        const search = request.body.search?.trim()
+        const query = {
+            sellerId : request.userId,
+            ...(search ? { $text : { $search : search } } : {})
+        }
+        const skip = (page - 1) * limit
+        const [data,totalCount] = await Promise.all([
+            ProductModel.find(query).sort({ createdAt : -1 }).skip(skip).limit(limit).populate("category subCategory"),
+            ProductModel.countDocuments(query)
+        ])
+
+        return response.json({
+            message : "Seller product data",
+            error : false,
+            success : true,
+            totalCount,
+            totalNoPage : Math.ceil(totalCount / limit),
+            data
         })
     } catch (error) {
         return response.status(500).json({
@@ -214,9 +247,26 @@ export const updateProductDetails = async(request,response)=>{
             })
         }
 
-        const updateProduct = await ProductModel.updateOne({ _id : _id },{
-            ...request.body
-        })
+        const fields = [
+            "name","image","category","subCategory","unit","stock","price",
+            "discount","description","more_details","publish"
+        ]
+        const update = Object.fromEntries(
+            fields.filter(field => request.body[field] !== undefined)
+                .map(field => [field,request.body[field]])
+        )
+        const query = {
+            _id,
+            ...(request.userRole === "SELLER" ? { sellerId : request.userId } : {})
+        }
+        const updateProduct = await ProductModel.updateOne(query,update,{ runValidators : true })
+        if(!updateProduct.matchedCount){
+            return response.status(404).json({
+                message : "Product not found or not owned by this seller",
+                error : true,
+                success : false
+            })
+        }
 
         return response.json({
             message : "updated successfully",
@@ -247,7 +297,17 @@ export const deleteProductDetails = async(request,response)=>{
             })
         }
 
-        const deleteProduct = await ProductModel.deleteOne({_id : _id })
+        const deleteProduct = await ProductModel.deleteOne({
+            _id,
+            ...(request.userRole === "SELLER" ? { sellerId : request.userId } : {})
+        })
+        if(!deleteProduct.deletedCount){
+            return response.status(404).json({
+                message : "Product not found or not owned by this seller",
+                error : true,
+                success : false
+            })
+        }
 
         return response.json({
             message : "Delete successfully",

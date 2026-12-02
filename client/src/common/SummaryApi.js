@@ -81,6 +81,10 @@ const SummaryApi = {
         url : '/api/product/create',
         method : 'post'
     },
+    getSellerProducts : {
+        url : '/api/product/my-products',
+        method : 'post'
+    },
     getProduct : {
         url : '/api/product/get',
         method : 'post'
@@ -145,13 +149,69 @@ const SummaryApi = {
         url : "/api/order/cash-on-delivery",
         method : 'post'
     },
-    payment_url : {
-        url : "/api/order/checkout",
+    createRazorpayOrder : {
+        url : "/api/order/razorpay/create-order",
+        method : 'post'
+    },
+    verifyRazorpayPayment : {
+        url : "/api/order/razorpay/verify",
         method : 'post'
     },
     getOrderItems : {
         url : '/api/order/order-list',
         method : 'get'
+    },
+    applySeller : {
+        url : "/api/seller/apply",
+        method : "post"
+    },
+    sellerDashboard : {
+        url : "/api/seller/dashboard",
+        method : "get"
+    },
+    adminOverview : {
+        url : "/api/admin/overview",
+        method : "get"
+    },
+    adminSellerApplications : {
+        url : "/api/admin/seller-applications",
+        method : "get"
+    },
+    adminReviewSeller : {
+        url : "/api/admin/seller-applications",
+        method : "patch"
+    },
+    adminStaff : {
+        url : "/api/admin/staff",
+        method : "get"
+    },
+    adminUpdateStaff : {
+        url : "/api/admin/staff",
+        method : "patch"
+    },
+    adminOrders : {
+        url : "/api/admin/orders",
+        method : "get"
+    },
+    adminAssignNearestAgent : {
+        url : "/api/admin/orders",
+        method : "post"
+    },
+    adminUpdateOrderStatus : {
+        url : "/api/admin/orders",
+        method : "patch"
+    },
+    logisticsDeliveries : {
+        url : "/api/logistics/deliveries",
+        method : "get"
+    },
+    logisticsLocation : {
+        url : "/api/logistics/location",
+        method : "patch"
+    },
+    logisticsUpdateStatus : {
+        url : "/api/logistics/deliveries",
+        method : "patch"
     }
 }
 

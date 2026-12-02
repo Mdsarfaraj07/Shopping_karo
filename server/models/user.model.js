@@ -67,8 +67,50 @@ const userSchema = new mongoose.Schema({
     },
     role : {
         type : String,
-        enum : ['ADMIN',"USER"],
+        enum : ['ADMIN',"USER","SELLER","LOGISTICS"],
         default : "USER"
+    },
+    seller_application : {
+        store_name : {
+            type : String,
+            default : ""
+        },
+        description : {
+            type : String,
+            default : ""
+        },
+        status : {
+            type : String,
+            enum : ["NONE","PENDING","APPROVED","REJECTED"],
+            default : "NONE"
+        },
+        reviewed_at : {
+            type : Date,
+            default : null
+        },
+        reviewed_by : {
+            type : mongoose.Schema.ObjectId,
+            ref : "User",
+            default : null
+        }
+    },
+    delivery_location : {
+        latitude : {
+            type : Number,
+            min : -90,
+            max : 90,
+            default : null
+        },
+        longitude : {
+            type : Number,
+            min : -180,
+            max : 180,
+            default : null
+        },
+        updated_at : {
+            type : Date,
+            default : null
+        }
     }
 },{
     timestamps : true

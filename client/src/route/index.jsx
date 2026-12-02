@@ -23,6 +23,11 @@ import CartMobile from "../pages/CartMobile";
 import CheckoutPage from "../pages/CheckoutPage";
 import Success from "../pages/Success";
 import Cancel from "../pages/Cancel";
+import AdminDashboard from "../pages/AdminDashboard";
+import SellerDashboard from "../pages/SellerDashboard";
+import SellerApplication from "../pages/SellerApplication";
+import LogisticsDashboard from "../pages/LogisticsDashboard";
+import RolePermission from "../layouts/RolePermission";
 
 const router = createBrowserRouter([
     {
@@ -78,6 +83,22 @@ const router = createBrowserRouter([
                         element : <Address/>
                     },
                     {
+                        path : "admin",
+                        element : <RolePermission roles={["ADMIN"]}><AdminDashboard/></RolePermission>
+                    },
+                    {
+                        path : "seller",
+                        element : <RolePermission roles={["SELLER"]}><SellerDashboard/></RolePermission>
+                    },
+                    {
+                        path : "seller-application",
+                        element : <RolePermission roles={["USER","SELLER"]}><SellerApplication/></RolePermission>
+                    },
+                    {
+                        path : "logistics",
+                        element : <RolePermission roles={["LOGISTICS"]}><LogisticsDashboard/></RolePermission>
+                    },
+                    {
                         path : 'category',
                         element : <AdminPermision><CategoryPage/></AdminPermision>
                     },
@@ -87,11 +108,11 @@ const router = createBrowserRouter([
                     },
                     {
                         path : 'upload-product',
-                        element : <AdminPermision><UploadProduct/></AdminPermision>
+                        element : <RolePermission roles={["ADMIN","SELLER"]}><UploadProduct/></RolePermission>
                     },
                     {
                         path : 'product',
-                        element : <AdminPermision><ProductAdmin/></AdminPermision>
+                        element : <RolePermission roles={["ADMIN","SELLER"]}><ProductAdmin/></RolePermission>
                     }
                 ]
             },

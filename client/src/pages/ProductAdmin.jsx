@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { useSelector } from 'react-redux'
 import SummaryApi from '../common/SummaryApi'
 import AxiosToastError from '../utils/AxiosToastError'
 import Axios from '../utils/Axios'
@@ -8,6 +9,7 @@ import { IoSearchOutline } from "react-icons/io5";
 import EditProductAdmin from '../components/EditProductAdmin'
 
 const ProductAdmin = () => {
+  const user = useSelector(state => state.user)
   const [productData,setProductData] = useState([])
   const [page,setPage] = useState(1)
   const [loading,setLoading] = useState(false)
@@ -18,7 +20,7 @@ const ProductAdmin = () => {
     try {
         setLoading(true)
         const response = await Axios({
-           ...SummaryApi.getProduct,
+           ...(user.role === "SELLER" ? SummaryApi.getSellerProducts : SummaryApi.getProduct),
            data : {
               page : page,
               limit : 12,
@@ -42,7 +44,7 @@ const ProductAdmin = () => {
   
   useEffect(()=>{
     fetchProductData()
-  },[page])
+  },[page,user.role])
 
   const handleNext = ()=>{
     if(page !== totalPageCount){

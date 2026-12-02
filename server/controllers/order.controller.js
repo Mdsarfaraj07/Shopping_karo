@@ -1,208 +1,332 @@
-import Stripe from "../config/stripe.js";
-import CartProductModel from "../models/cartproduct.model.js";
-import OrderModel from "../models/order.model.js";
-import UserModel from "../models/user.model.js";
-import mongoose from "mongoose";
+import crypto from "node:crypto"
+import mongoose from "mongoose"
+import AddressModel from "../models/address.model.js"
+import CartProductModel from "../models/cartproduct.model.js"
+import OrderModel from "../models/order.model.js"
+import PaymentModel from "../models/payment.model.js"
+import UserModel from "../models/user.model.js"
+import findNearestDeliveryAgent from "../utils/findNearestDeliveryAgent.js"
 
- export async function CashOnDeliveryOrderController(request,response){
+const priceWithDiscount = (price,discount=0)=>{
+    const amount = Number(price)
+    const percent = Number(discount) || 0
+    if(!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(percent) || percent < 0 || percent > 100){
+        throw Object.assign(new Error("A cart item has an invalid price"),{ statusCode : 400 })
+    }
+    return Math.max(0,amount - Math.ceil(amount * percent / 100))
+}
+
+const getCheckoutSnapshot = async(userId,addressId)=>{
+    if(!mongoose.isValidObjectId(addressId)){
+        throw Object.assign(new Error("Select a valid delivery address"),{ statusCode : 400 })
+    }
+
+    const address = await AddressModel.findOne({
+        _id : addressId,
+        userId,
+        status : true
+    })
+    if(!address){
+        throw Object.assign(new Error("Delivery address not found"),{ statusCode : 404 })
+    }
+
+    const cart = await CartProductModel.find({ userId }).populate("productId")
+    if(!cart.length){
+        throw Object.assign(new Error("Your cart is empty"),{ statusCode : 400 })
+    }
+
+    const items = cart.map(cartItem=>{
+        const product = cartItem.productId
+        if(!product || product.publish === false){
+            throw Object.assign(new Error("A product in your cart is no longer available"),{ statusCode : 409 })
+        }
+
+        const quantity = Number(cartItem.quantity)
+        const unitAmount = Math.round(priceWithDiscount(product.price,product.discount) * 100)
+        if(!Number.isSafeInteger(quantity) || quantity < 1 || !Number.isSafeInteger(unitAmount) || unitAmount < 1){
+            throw Object.assign(new Error("A cart item has an invalid quantity or price"),{ statusCode : 400 })
+        }
+
+        return {
+            productId : product._id,
+            name : product.name,
+            image : product.image || [],
+            quantity,
+            unit_amount : unitAmount,
+            line_amount : unitAmount * quantity
+        }
+    })
+
+    const amount = items.reduce((total,item)=>total + item.line_amount,0)
+    if(!Number.isSafeInteger(amount) || amount < 1){
+        throw Object.assign(new Error("The checkout amount is invalid"),{ statusCode : 400 })
+    }
+
+    return { address, items, amount }
+}
+
+const createOrderDocuments = async({ userId,address,items,paymentId,paymentStatus })=>{
+    const deliveryAgent = await findNearestDeliveryAgent(address)
+    const deliveryStatus = deliveryAgent ? "ASSIGNED" : "UNASSIGNED"
+    const orders = items.map(item=>({
+        userId,
+        orderId : `ORD-${new mongoose.Types.ObjectId()}`,
+        productId : item.productId,
+        product_details : {
+            name : item.name,
+            image : item.image
+        },
+        quantity : item.quantity,
+        paymentId,
+        payment_status : paymentStatus,
+        delivery_address : address._id,
+        subTotalAmt : item.line_amount / 100,
+        totalAmt : item.line_amount / 100,
+        delivery_agent : deliveryAgent,
+        delivery_status : deliveryStatus,
+        status_history : [{ status : deliveryStatus }]
+    }))
+
+    return OrderModel.insertMany(orders)
+}
+
+const clearCart = async(userId)=>{
+    await Promise.all([
+        CartProductModel.deleteMany({ userId }),
+        UserModel.findByIdAndUpdate(userId,{ shopping_cart : [] })
+    ])
+}
+
+const sendError = (response,error,fallback)=>{
+    return response.status(error.statusCode || 500).json({
+        message : error.message || fallback,
+        error : true,
+        success : false
+    })
+}
+
+const hasRazorpayCredentials = ()=>{
+    const keyId = process.env.RAZORPAY_KEY_ID
+    const keySecret = process.env.RAZORPAY_KEY_SECRET
+    return Boolean(
+        keyId && keySecret
+        && !/replace|placeholder/i.test(keyId)
+        && !/replace|placeholder/i.test(keySecret)
+    )
+}
+
+const getRazorpayClient = async()=>{
+    if(!hasRazorpayCredentials()){
+        throw Object.assign(new Error("Configure Razorpay test keys in the server environment"),{ statusCode : 503 })
+    }
+    const { default : Razorpay } = await import("razorpay")
+    return new Razorpay({
+        key_id : process.env.RAZORPAY_KEY_ID,
+        key_secret : process.env.RAZORPAY_KEY_SECRET
+    })
+}
+
+export async function CashOnDeliveryOrderController(request,response){
     try {
-        const userId = request.userId // auth middleware 
-        const { list_items, totalAmt, addressId,subTotalAmt } = request.body 
-
-        const payload = list_items.map(el => {
-            return({
-                userId : userId,
-                orderId : `ORD-${new mongoose.Types.ObjectId()}`,
-                productId : el.productId._id, 
-                product_details : {
-                    name : el.productId.name,
-                    image : el.productId.image
-                } ,
-                paymentId : "",
-                payment_status : "CASH ON DELIVERY",
-                delivery_address : addressId ,
-                subTotalAmt  : subTotalAmt,
-                totalAmt  :  totalAmt,
-            })
+        const { addressId } = request.body
+        const { address,items } = await getCheckoutSnapshot(request.userId,addressId)
+        const generatedOrder = await createOrderDocuments({
+            userId : request.userId,
+            address,
+            items,
+            paymentId : "",
+            paymentStatus : "CASH ON DELIVERY"
         })
 
-        const generatedOrder = await OrderModel.insertMany(payload)
-
-        ///remove from the cart
-        const removeCartItems = await CartProductModel.deleteMany({ userId : userId })
-        const updateInUser = await UserModel.updateOne({ _id : userId }, { shopping_cart : []})
-
-        return response.json({
+        await clearCart(request.userId)
+        return response.status(201).json({
             message : "Order successfully",
             error : false,
             success : true,
             data : generatedOrder
         })
-
     } catch (error) {
-        return response.status(500).json({
-            message : error.message || error ,
-            error : true,
-            success : false
-        })
+        return sendError(response,error,"Unable to create cash-on-delivery order")
     }
 }
 
-export const pricewithDiscount = (price,dis = 1)=>{
-    const discountAmout = Math.ceil((Number(price) * Number(dis)) / 100)
-    const actualPrice = Number(price) - Number(discountAmout)
-    return actualPrice
-}
-
-export async function paymentController(request,response){
+export async function createRazorpayOrderController(request,response){
     try {
-        const userId = request.userId // auth middleware 
-        const { list_items, totalAmt, addressId,subTotalAmt } = request.body 
-
-        const user = await UserModel.findById(userId)
-
-        const line_items  = list_items.map(item =>{
-            return{
-               price_data : {
-                    currency : 'inr',
-                    product_data : {
-                        name : item.productId.name,
-                        images : item.productId.image,
-                        metadata : {
-                            productId : item.productId._id
-                        }
-                    },
-                    unit_amount : pricewithDiscount(item.productId.price,item.productId.discount) * 100   
-               },
-               adjustable_quantity : {
-                    enabled : true,
-                    minimum : 1
-               },
-               quantity : item.quantity 
+        const { addressId } = request.body
+        const { address,items,amount } = await getCheckoutSnapshot(request.userId,addressId)
+        const razorpay = await getRazorpayClient()
+        const gatewayOrder = await razorpay.orders.create({
+            amount,
+            currency : "INR",
+            receipt : `blinket_${Date.now()}`,
+            notes : {
+                user_id : String(request.userId),
+                address_id : String(address._id)
             }
         })
 
-        const params = {
-            submit_type : 'pay',
-            mode : 'payment',
-            payment_method_types : ['card'],
-            customer_email : user.email,
-            metadata : {
-                userId : userId,
-                addressId : addressId
-            },
-            line_items : line_items,
-            success_url : `${process.env.FRONTEND_URL}/success`,
-            cancel_url : `${process.env.FRONTEND_URL}/cancel`
-        }
+        await PaymentModel.create({
+            userId : request.userId,
+            addressId : address._id,
+            razorpay_order_id : gatewayOrder.id,
+            amount,
+            currency : "INR",
+            items
+        })
 
-        const session = await Stripe.checkout.sessions.create(params)
-
-        return response.status(200).json(session)
-
+        return response.status(201).json({
+            message : "Razorpay order created",
+            error : false,
+            success : true,
+            data : {
+                keyId : process.env.RAZORPAY_KEY_ID,
+                orderId : gatewayOrder.id,
+                amount,
+                currency : "INR"
+            }
+        })
     } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
+        return sendError(response,error,"Unable to create Razorpay order")
     }
 }
 
+export async function verifyRazorpayPaymentController(request,response){
+    try {
+        const razorpay = await getRazorpayClient()
+        const {
+            razorpay_order_id : razorpayOrderId,
+            razorpay_payment_id : razorpayPaymentId,
+            razorpay_signature : razorpaySignature
+        } = request.body
 
-const getOrderProductItems = async({
-    lineItems,
-    userId,
-    addressId,
-    paymentId,
-    payment_status,
- })=>{
-    const productList = []
+        if(!razorpayOrderId || !razorpayPaymentId || !razorpaySignature){
+            return response.status(400).json({
+                message : "Missing Razorpay payment verification fields",
+                error : true,
+                success : false
+            })
+        }
 
-    if(lineItems?.data?.length){
-        for(const item of lineItems.data){
-            const product = await Stripe.products.retrieve(item.price.product)
+        const payment = await PaymentModel.findOne({
+            userId : request.userId,
+            razorpay_order_id : razorpayOrderId
+        })
+        if(!payment){
+            return response.status(404).json({
+                message : "Payment order not found",
+                error : true,
+                success : false
+            })
+        }
 
-            const paylod = {
-                userId : userId,
-                orderId : `ORD-${new mongoose.Types.ObjectId()}`,
-                productId : product.metadata.productId, 
-                product_details : {
-                    name : product.name,
-                    image : product.images
-                } ,
-                paymentId : paymentId,
-                payment_status : payment_status,
-                delivery_address : addressId,
-                subTotalAmt  : Number(item.amount_total / 100),
-                totalAmt  :  Number(item.amount_total / 100),
+        const expectedSignature = crypto
+            .createHmac("sha256",process.env.RAZORPAY_KEY_SECRET)
+            .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+            .digest("hex")
+        const expectedBuffer = Buffer.from(expectedSignature,"hex")
+        const receivedBuffer = Buffer.from(razorpaySignature,"hex")
+
+        if(expectedBuffer.length !== receivedBuffer.length || !crypto.timingSafeEqual(expectedBuffer,receivedBuffer)){
+            return response.status(400).json({
+                message : "Razorpay signature verification failed",
+                error : true,
+                success : false
+            })
+        }
+
+        if(payment.status !== "PAID"){
+            let gatewayPayment = await razorpay.payments.fetch(razorpayPaymentId)
+            if(gatewayPayment.order_id !== razorpayOrderId
+                || gatewayPayment.amount !== payment.amount
+                || gatewayPayment.currency !== payment.currency){
+                return response.status(400).json({
+                    message : "Razorpay payment does not match this order",
+                    error : true,
+                    success : false
+                })
             }
 
-            productList.push(paylod)
-        }
-    }
+            if(gatewayPayment.status === "authorized"){
+                gatewayPayment = await razorpay.payments.capture(
+                    razorpayPaymentId,
+                    payment.amount,
+                    payment.currency
+                )
+            }
+            if(gatewayPayment.status !== "captured"){
+                return response.status(409).json({
+                    message : "Payment has not been captured",
+                    error : true,
+                    success : false
+                })
+            }
 
-    return productList
-}
-
-//http://localhost:8080/api/order/webhook
-export async function webhookStripe(request,response){
-    const event = request.body;
-    const endPointSecret = process.env.STRIPE_ENPOINT_WEBHOOK_SECRET_KEY
-
-    console.log("event",event)
-
-    // Handle the event
-  switch (event.type) {
-    case 'checkout.session.completed':
-      const session = event.data.object;
-      const lineItems = await Stripe.checkout.sessions.listLineItems(session.id)
-      const userId = session.metadata.userId
-      const orderProduct = await getOrderProductItems(
-        {
-            lineItems : lineItems,
-            userId : userId,
-            addressId : session.metadata.addressId,
-            paymentId  : session.payment_intent,
-            payment_status : session.payment_status,
-        })
-    
-      const order = await OrderModel.insertMany(orderProduct)
-
-        console.log(order)
-        if(Boolean(order[0])){
-            const removeCartItems = await  UserModel.findByIdAndUpdate(userId,{
-                shopping_cart : []
+            let orders = await OrderModel.find({
+                userId : request.userId,
+                paymentId : razorpayPaymentId
             })
-            const removeCartProductDB = await CartProductModel.deleteMany({ userId : userId})
+            if(!orders.length){
+                const address = await AddressModel.findOne({
+                    _id : payment.addressId,
+                    userId : request.userId
+                })
+                if(!address){
+                    return response.status(409).json({
+                        message : "The saved delivery address is no longer available",
+                        error : true,
+                        success : false
+                    })
+                }
+                orders = await createOrderDocuments({
+                    userId : request.userId,
+                    address,
+                    items : payment.items,
+                    paymentId : razorpayPaymentId,
+                    paymentStatus : "PAID"
+                })
+            }
+
+            payment.razorpay_payment_id = razorpayPaymentId
+            payment.status = "PAID"
+            await payment.save()
+            await clearCart(request.userId)
+            return response.json({
+                message : "Payment verified and order placed",
+                error : false,
+                success : true,
+                data : orders
+            })
         }
-      break;
-    default:
-      console.log(`Unhandled event type ${event.type}`);
-  }
 
-  // Return a response to acknowledge receipt of the event
-  response.json({received: true});
+        const existingOrders = await OrderModel.find({
+            userId : request.userId,
+            paymentId : razorpayPaymentId
+        })
+        return response.json({
+            message : "Payment already verified",
+            error : false,
+            success : true,
+            data : existingOrders
+        })
+    } catch (error) {
+        return sendError(response,error,"Unable to verify Razorpay payment")
+    }
 }
-
 
 export async function getOrderDetailsController(request,response){
     try {
-        const userId = request.userId // order id
-
-        const orderlist = await OrderModel.find({ userId : userId }).sort({ createdAt : -1 }).populate('delivery_address')
+        const orders = await OrderModel.find({ userId : request.userId })
+            .sort({ createdAt : -1 })
+            .populate("delivery_address")
+            .populate("delivery_agent", "name")
 
         return response.json({
             message : "order list",
-            data : orderlist,
+            data : orders,
             error : false,
             success : true
         })
     } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
+        return sendError(response,error,"Unable to load orders")
     }
 }

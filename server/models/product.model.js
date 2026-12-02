@@ -47,6 +47,11 @@ const productSchema = new mongoose.Schema({
     publish : {
         type : Boolean,
         default : true
+    },
+    sellerId : {
+        type : mongoose.Schema.ObjectId,
+        ref : "User",
+        default : null
     }
 },{
     timestamps : true

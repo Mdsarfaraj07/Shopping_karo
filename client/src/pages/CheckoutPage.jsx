@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { useGlobalContext } from '../provider/GlobalProvider'
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 import AddAddress from '../components/AddAddress'
@@ -8,25 +8,43 @@ import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
-import { loadStripe } from '@stripe/stripe-js'
+
+const loadRazorpayCheckout = ()=>new Promise((resolve,reject)=>{
+  if(window.Razorpay){
+    resolve(true)
+    return
+  }
+
+  const script = document.createElement('script')
+  script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+  script.onload = ()=>resolve(true)
+  script.onerror = ()=>reject(new Error('Unable to load Razorpay Checkout'))
+  document.body.appendChild(script)
+})
 
 const CheckoutPage = () => {
   const { notDiscountTotalPrice, totalPrice, totalQty, fetchCartItem,fetchOrder } = useGlobalContext()
   const [openAddress, setOpenAddress] = useState(false)
   const addressList = useSelector(state => state.addresses.addressList)
+  const activeAddressList = addressList.filter(address => address.status)
+  const user = useSelector(state => state.user)
   const [selectAddress, setSelectAddress] = useState(0)
-  const cartItemsList = useSelector(state => state.cartItem.cart)
   const navigate = useNavigate()
+  const [processing,setProcessing] = useState(false)
 
   const handleCashOnDelivery = async() => {
+      const selectedAddress = activeAddressList[Number(selectAddress)]
+      if(!selectedAddress?._id){
+        toast.error("Choose a delivery address first")
+        return
+      }
+
       try {
+          setProcessing(true)
           const response = await Axios({
             ...SummaryApi.CashOnDeliveryOrder,
             data : {
-              list_items : cartItemsList,
-              addressId : addressList[selectAddress]?._id,
-              subTotalAmt : totalPrice,
-              totalAmt :  totalPrice,
+              addressId : selectedAddress._id
             }
           })
 
@@ -49,37 +67,81 @@ const CheckoutPage = () => {
 
       } catch (error) {
         AxiosToastError(error)
+      } finally {
+        setProcessing(false)
       }
   }
 
   const handleOnlinePayment = async()=>{
+    const selectedAddress = activeAddressList[Number(selectAddress)]
+    if(!selectedAddress?._id){
+      toast.error("Choose a delivery address first")
+      return
+    }
+
+    let checkoutOpened = false
     try {
-        toast.loading("Loading...")
-        const stripePublicKey = import.meta.env.VITE_STRIPE_PUBLIC_KEY
-        const stripePromise = await loadStripe(stripePublicKey)
-       
+        setProcessing(true)
+        await loadRazorpayCheckout()
         const response = await Axios({
-            ...SummaryApi.payment_url,
+            ...SummaryApi.createRazorpayOrder,
             data : {
-              list_items : cartItemsList,
-              addressId : addressList[selectAddress]?._id,
-              subTotalAmt : totalPrice,
-              totalAmt :  totalPrice,
+              addressId : selectedAddress._id
             }
         })
 
-        const { data : responseData } = response
+        const order = response.data.data
+        const checkout = new window.Razorpay({
+          key : order.keyId,
+          amount : order.amount,
+          currency : order.currency,
+          name : "Blinket",
+          description : "Order payment",
+          order_id : order.orderId,
+          prefill : {
+            name : user?.name || "",
+            email : user?.email || "",
+            contact : selectedAddress.mobile || ""
+          },
+          handler : async(paymentResponse)=>{
+            try {
+              const verification = await Axios({
+                ...SummaryApi.verifyRazorpayPayment,
+                data : paymentResponse
+              })
+              if(!verification.data.success){
+                throw new Error(verification.data.message || "Payment verification failed")
+              }
 
-        stripePromise.redirectToCheckout({ sessionId : responseData.id })
-        
-        if(fetchCartItem){
-          fetchCartItem()
-        }
-        if(fetchOrder){
-          fetchOrder()
-        }
+              toast.success("Payment verified and order placed")
+              await Promise.all([fetchCartItem?.(),fetchOrder?.()])
+              navigate('/success',{ state : { text : "Order" } })
+            } catch (error) {
+              AxiosToastError(error)
+            } finally {
+              setProcessing(false)
+            }
+          },
+          modal : {
+            ondismiss : ()=>setProcessing(false)
+          },
+          theme : {
+            color : "#16a34a"
+          }
+        })
+
+        checkout.on('payment.failed',(failure)=>{
+          toast.error(failure.error?.description || "Payment failed. Please try again.")
+          setProcessing(false)
+        })
+        checkout.open()
+        checkoutOpened = true
     } catch (error) {
         AxiosToastError(error)
+    } finally {
+        if(!checkoutOpened){
+          setProcessing(false)
+        }
     }
   }
   return (
@@ -90,9 +152,9 @@ const CheckoutPage = () => {
           <h3 className='text-lg font-semibold'>Choose your address</h3>
           <div className='bg-white p-2 grid gap-4'>
             {
-              addressList.map((address, index) => {
+              activeAddressList.map((address, index) => {
                 return (
-                  <label htmlFor={"address" + index} className={!address.status && "hidden"}>
+                  <label key={address._id} htmlFor={"address" + index}>
                     <div className='border rounded p-3 flex gap-3 hover:bg-blue-50'>
                       <div>
                         <input id={"address" + index} type='radio' value={index} onChange={(e) => setSelectAddress(e.target.value)} name='address' />
@@ -141,9 +203,9 @@ const CheckoutPage = () => {
             </div>
           </div>
           <div className='w-full flex flex-col gap-4'>
-            <button className='py-2 px-4 bg-green-600 hover:bg-green-700 rounded text-white font-semibold' onClick={handleOnlinePayment}>Online Payment</button>
+            <button disabled={processing} className='py-2 px-4 bg-green-600 hover:bg-green-700 rounded text-white font-semibold disabled:opacity-50' onClick={handleOnlinePayment}>Pay with Razorpay</button>
 
-            <button className='py-2 px-4 border-2 border-green-600 font-semibold text-green-600 hover:bg-green-600 hover:text-white' onClick={handleCashOnDelivery}>Cash on Delivery</button>
+            <button disabled={processing} className='py-2 px-4 border-2 border-green-600 font-semibold text-green-600 hover:bg-green-600 hover:text-white disabled:opacity-50' onClick={handleCashOnDelivery}>Cash on Delivery</button>
           </div>
         </div>
       </div>

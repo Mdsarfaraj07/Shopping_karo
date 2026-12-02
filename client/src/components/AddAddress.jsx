@@ -6,14 +6,13 @@ import toast from 'react-hot-toast'
 import AxiosToastError from '../utils/AxiosToastError'
 import { IoClose } from "react-icons/io5";
 import { useGlobalContext } from '../provider/GlobalProvider'
+import CoordinateFields from './CoordinateFields'
 
 const AddAddress = ({close}) => {
-    const { register, handleSubmit,reset } = useForm()
+    const { register, handleSubmit,reset,setValue } = useForm()
     const { fetchAddress } = useGlobalContext()
 
     const onSubmit = async(data)=>{
-        console.log("data",data)
-    
         try {
             const response = await Axios({
                 ...SummaryApi.createAddress,
@@ -23,7 +22,9 @@ const AddAddress = ({close}) => {
                     state : data.state,
                     country : data.country,
                     pincode : data.pincode,
-                    mobile : data.mobile
+                    mobile : data.mobile,
+                    latitude : data.latitude,
+                    longitude : data.longitude
                 }
             })
 
@@ -105,6 +106,7 @@ const AddAddress = ({close}) => {
                         {...register("mobile",{required : true})}
                     />
                 </div>
+                <CoordinateFields register={register} setValue={setValue}/>
 
                 <button type='submit' className='bg-primary-200 w-full  py-2 font-semibold mt-4 hover:bg-primary-100'>Submit</button>
             </form>

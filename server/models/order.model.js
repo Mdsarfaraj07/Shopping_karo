@@ -38,10 +38,40 @@ const orderSchema = new mongoose.Schema({
         type : Number,
         default : 0
     },
+    quantity : {
+        type : Number,
+        default : 1,
+        min : 1
+    },
     invoice_receipt : {
         type : String,
         default : ""
-    }
+    },
+    delivery_agent : {
+        type : mongoose.Schema.ObjectId,
+        ref : "User",
+        default : null
+    },
+    delivery_status : {
+        type : String,
+        enum : ["UNASSIGNED","ASSIGNED","PACKED","PICKED_UP","OUT_FOR_DELIVERY","DELIVERED","CANCELLED"],
+        default : "UNASSIGNED"
+    },
+    status_history : [{
+        status : {
+            type : String,
+            enum : ["UNASSIGNED","ASSIGNED","PACKED","PICKED_UP","OUT_FOR_DELIVERY","DELIVERED","CANCELLED"]
+        },
+        changed_by : {
+            type : mongoose.Schema.ObjectId,
+            ref : "User",
+            default : null
+        },
+        changed_at : {
+            type : Date,
+            default : Date.now
+        }
+    }]
 },{
     timestamps : true
 })
