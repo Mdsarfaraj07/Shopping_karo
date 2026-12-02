@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: binkeyit-api
+    name: shopping-karo-api
     runtime: node
     rootDir: server
     plan: free
@@ -30,7 +30,7 @@ services:
         sync: false
 
   - type: web
-    name: binkeyit-client
+    name: shopping-karo-client
     runtime: static
     rootDir: client
     plan: free

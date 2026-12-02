@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import logo from '../assets/logo.png'
+import logo from '../assets/shopping-karo-logo.svg'
 import Search from './Search'
 import { Link, useLocation,useNavigate } from 'react-router-dom'
 import { FaRegCircleUser } from "react-icons/fa6";
@@ -68,14 +68,14 @@ const Header = () => {
                                             src={logo}
                                             width={170}
                                             height={60}
-                                            alt='logo'
+                                            alt='Shopping Karo'
                                             className='hidden lg:block'
                                         />
                                         <img 
                                             src={logo}
                                             width={120}
                                             height={60}
-                                            alt='logo'
+                                            alt='Shopping Karo'
                                             className='lg:hidden'
                                         />
                                     </Link>
